@@ -1,11 +1,12 @@
 ﻿# Sierpinski Render
 
-A small Windows Forms application that renders the Sierpinski triangle using the classic "chaos game" method. It is optimized to keep the UI responsive while drawing tens of thousands of points per frame, and includes optional visual tracing of individual steps.
+A small Windows Forms application that renders the Sierpinski triangle using the classic "chaos game" method. The drawing pipeline has been updated to prefer a Direct3D 11–capable canvas for smoother, flicker‑free rendering. When Direct3D isn't available, the app falls back to a lightweight GDI+ software renderer with the same API.
 
 ## Requirements
-- Windows
+- Windows 7 SP1 or newer (Direct3D 11 runtime is recommended; fallback works without it)
 - .NET Framework 4.8
 - IDE: JetBrains Rider or Microsoft Visual Studio 2019/2022 (or later) with .NET desktop development tools
+- No external DirectX SDK or NuGet packages are required; the app checks for the system `d3d11.dll` at runtime.
 
 ## Getting Started
 1. Open the solution file `SierpinskiRender.sln` in your IDE.
@@ -14,23 +15,32 @@ A small Windows Forms application that renders the Sierpinski triangle using the
 
 ## Controls and Features
 - Start/Stop: Starts or stops the render loop.
-- Export: Saves the current image to PNG, JPEG, or BMP. The app clones the current bitmap before saving to avoid any GDI+ locking conflicts.
-- Show traces: When enabled, draws a transient overlay showing the chosen triangle vertex (red dot), the midpoint plotted (black dot), and the line from last point to the chosen vertex (lime). The overlay is shown for one paint frame per step to avoid clutter.
-- Delay (ns): Optional delay between steps in nanoseconds (useful for stepping/observing trace behavior). Large values will sleep in millisecond chunks for efficiency.
-- Zoom: Adjusts the triangle size between 50% and 400% relative to the canvas. Window resizing will re-create the internal image to match the new size.
+- Export: Saves the current image to PNG, JPEG, or BMP.
+- Show traces: Intended for the legacy 2D bitmap mode only. In the current Direct3D‑backed vector mode, tracing overlays are not rendered (the app still supports step‑by‑step progression when a delay is set).
+- Delay (ns): Optional delay between steps in nanoseconds (useful for stepping/observing behavior). Large values will sleep in millisecond chunks for efficiency.
+- Zoom: Adjusts the triangle size relative to the canvas. Window resizing will reproject the points without recomputing them.
 
-## How It Works
-- The app uses an owner-draw PictureBox: pixels are written into a byte buffer, then copied into a 32bpp ARGB Bitmap using LockBits/UnlockBits.
-- Painting is synchronized via a shared lock to avoid "Bitmap region is already locked" exceptions. The UI thread draws the bitmap and (optionally) the overlay under the same lock. Any rare GDI+ paint-time errors are defensively ignored for that frame.
-- When not in step mode, the renderer computes large batches of points (e.g., 50,000) before updating the bitmap to balance speed and responsiveness.
+## Rendering Pipeline (Direct3D‑first)
+- The UI hosts a persistent vector canvas control (`PersistentVector3DCanvas`). The app prefers a Direct3D‑capable version of that control (`DirectXRendererStub`) which currently detects D3D11 availability via `d3d11.dll` and shares the same drawing API as the software fallback.
+- Points are accumulated into a scene (`VectorScene3D`) and drawn in batches to keep the UI responsive. Camera parameters (zoom, future yaw/pitch) reproject without recomputing the point set.
+- If Direct3D isn't available, the canvas renders using GDI+ with double‑buffering to avoid flicker.
+
+### Notes about the previous Paint/Bitmap approach
+- The old owner‑draw PictureBox path (byte buffer + LockBits/UnlockBits + Paint overlay) is still present in the codebase for reference and can be re‑enabled, but it's no longer the default.
+- Because the vector canvas is now the default, "Show traces" overlays from the PictureBox path are not shown in the D3D/GDI+ vector mode.
 
 ## Troubleshooting
-- If you see no image, click Start to begin rendering.
-- If traces seem to disappear instantly, this is by design: the overlay is a one-shot visual shown for one paint frame per step. Increase the delay to observe it more clearly, or just enable "Show traces" without delay to see frequent one-frame overlays.
-- Exported images may appear scaled differently than on screen—export saves the raw canvas bitmap at its current size.
+- No image? Click Start to begin rendering.
+- Not using Direct3D? Your system may not expose `d3d11.dll` (e.g., very old Windows or stripped environments). The app will automatically fall back to the software renderer.
+- Exported images: Export saves the current canvas output at its current size. In vector mode, points are rasterized to the current control resolution.
 
 ## Project Structure
-- `SierpinskiRender/` — Windows Forms project (Program.cs, Form1.cs, Designer and Properties).
+- `SierpinskiRender/`
+  - `Rendering/`
+    - `DirectXRendererStub.cs` — detects Direct3D 11 availability and exposes the same API as the software canvas.
+    - `PersistentVector3DCanvas.cs` — vector canvas control with a GDI+ fallback implementation.
+    - `VectorScene3D.cs`, `MathTypes.cs` — simple 3D math and scene container.
+  - `Form1.cs`, `Form1.Designer.cs`, `Program.cs` — application UI and loop.
 - `SierpinskiRender.sln` — Solution file.
 
 ## License
